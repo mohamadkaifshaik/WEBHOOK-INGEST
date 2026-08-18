@@ -60,4 +60,7 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Error("shutdown", "err", err)
 	}
+	if !svc.WaitForRecordings(shutdownCtx) {
+		log.Error("recordings still processing after timeout")
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -18,10 +19,11 @@ const recordingWork = 50 * time.Millisecond
 
 // Service ingests webhook deliveries.
 type Service struct {
-	store *store.Store
-	cache *stats.Cache
-	rdb   *redis.Client
-	log   *slog.Logger
+	store       *store.Store
+	cache       *stats.Cache
+	rdb         *redis.Client
+	log         *slog.Logger
+	recordingWG sync.WaitGroup
 }
 
 // New builds a Service.
@@ -68,7 +70,11 @@ func (s *Service) Ingest(ctx context.Context, evt Event) error {
 	if rec.RecordingURL != "" {
 		recordingCtx := context.WithoutCancel(ctx)
 
+		s.recordingWG.Add(1)
+
 		go func() {
+			defer s.recordingWG.Done()
+
 			if err := s.processRecording(recordingCtx, rec); err != nil {
 				// TODO: handle
 				s.log.Error("recording processing failed", "call_id", rec.CallID, "err", err)
@@ -84,4 +90,22 @@ func (s *Service) Ingest(ctx context.Context, evt Event) error {
 func (s *Service) processRecording(ctx context.Context, rec store.Event) error {
 	time.Sleep(recordingWork)
 	return s.store.MarkRecordingProcessed(ctx, rec.CallID)
+}
+
+// WaitForRecordings waits for in-flight recording processing to finish.
+// It returns false if the context expires first.
+func (s *Service) WaitForRecordings(ctx context.Context) bool {
+	done := make(chan struct{})
+
+	go func() {
+		s.recordingWG.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }

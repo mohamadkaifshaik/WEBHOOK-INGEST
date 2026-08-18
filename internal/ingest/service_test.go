@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/convin/webhook-ingest/internal/ingest"
 	"github.com/convin/webhook-ingest/internal/testutil"
 )
 
@@ -193,5 +194,68 @@ func TestRecordingProcessingContinuesAfterWebhookReturns(t *testing.T) {
 
 	if !processed {
 		t.Fatal("expected recording to be processed after webhook returned")
+	}
+}
+
+func TestWaitForRecordingsWaitsForInFlightRecording(t *testing.T) {
+	svc, st := testutil.NewService(t)
+	eventID, callID, accountID := testutil.IDs(t, st)
+
+	evt := ingest.Event{
+		EventID:      eventID,
+		CallID:       callID,
+		AccountID:    accountID,
+		Status:       "completed",
+		DurationSec:  143,
+		RecordingURL: "https://example.com/recording.wav",
+	}
+
+	if err := svc.Ingest(context.Background(), evt); err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+
+	if !svc.WaitForRecordings(context.Background()) {
+		t.Fatal("recordings did not finish")
+	}
+
+	var processed bool
+	err := st.Pool().QueryRow(
+		context.Background(),
+		`SELECT recording_processed
+		 FROM calls
+		 WHERE call_id = $1`,
+		callID,
+	).Scan(&processed)
+	if err != nil {
+		t.Fatalf("check recording status: %v", err)
+	}
+
+	if !processed {
+		t.Fatal("expected recording to be processed before WaitForRecordings returned")
+	}
+}
+
+func TestWaitForRecordingsStopsWhenContextExpires(t *testing.T) {
+	svc, st := testutil.NewService(t)
+	eventID, callID, accountID := testutil.IDs(t, st)
+
+	evt := ingest.Event{
+		EventID:      eventID,
+		CallID:       callID,
+		AccountID:    accountID,
+		Status:       "completed",
+		DurationSec:  143,
+		RecordingURL: "https://example.com/recording.wav",
+	}
+
+	if err := svc.Ingest(context.Background(), evt); err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	if svc.WaitForRecordings(ctx) {
+		t.Fatal("expected WaitForRecordings to stop when context expires")
 	}
 }
