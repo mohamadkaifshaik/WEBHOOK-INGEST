@@ -106,18 +106,55 @@ func TestConcurrentDuplicateDeliveryIsIgnored(t *testing.T) {
 
 	wg.Wait()
 
-	var n int
-	row := st.Pool().QueryRow(
-		context.Background(),
+	ctx := context.Background()
+
+	var eventCount int
+	err := st.Pool().QueryRow(
+		ctx,
 		`SELECT count(*) FROM events WHERE event_id = $1`,
 		eventID,
-	)
-
-	if err := row.Scan(&n); err != nil {
-		t.Fatalf("scan: %v", err)
+	).Scan(&eventCount)
+	if err != nil {
+		t.Fatalf("scan event count: %v", err)
 	}
 
-	if n != 1 {
-		t.Fatalf("stored %d copies of %s, want 1", n, eventID)
+	if eventCount != 1 {
+		t.Fatalf("stored %d copies of %s, want 1", eventCount, eventID)
+	}
+
+	var callCount int
+	err = st.Pool().QueryRow(
+		ctx,
+		`SELECT count(*) FROM calls WHERE call_id = $1`,
+		callID,
+	).Scan(&callCount)
+	if err != nil {
+		t.Fatalf("scan call count: %v", err)
+	}
+
+	if callCount != 1 {
+		t.Fatalf("stored %d calls, want 1", callCount)
+	}
+
+	var accountCallCount int64
+	var totalDuration int64
+
+	err = st.Pool().QueryRow(
+		ctx,
+		`SELECT call_count, total_duration_sec
+		 FROM account_stats
+		 WHERE account_id = $1`,
+		accountID,
+	).Scan(&accountCallCount, &totalDuration)
+	if err != nil {
+		t.Fatalf("scan account stats: %v", err)
+	}
+
+	if accountCallCount != 1 {
+		t.Fatalf("got account call count %d, want 1", accountCallCount)
+	}
+
+	if totalDuration != 143 {
+		t.Fatalf("got total duration %d, want 143", totalDuration)
 	}
 }
