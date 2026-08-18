@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/convin/webhook-ingest/internal/testutil"
 )
@@ -156,5 +157,41 @@ func TestConcurrentDuplicateDeliveryIsIgnored(t *testing.T) {
 
 	if totalDuration != 143 {
 		t.Fatalf("got total duration %d, want 143", totalDuration)
+	}
+}
+
+func TestRecordingProcessingContinuesAfterWebhookReturns(t *testing.T) {
+	srv, st := testutil.NewServer(t)
+	eventID, callID, accountID := testutil.IDs(t, st)
+
+	body := eventJSON(eventID, callID, accountID)
+	body = strings.Replace(
+		body,
+		`"recording_url":""`,
+		`"recording_url":"https://example.com/recording.wav"`,
+		1,
+	)
+
+	resp := post(t, srv.URL+"/webhooks/calls", body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("got %d, want 200", resp.StatusCode)
+	}
+
+	time.Sleep(2 * time.Second)
+
+	var processed bool
+	err := st.Pool().QueryRow(
+		context.Background(),
+		`SELECT recording_processed
+		 FROM calls
+		 WHERE call_id = $1`,
+		callID,
+	).Scan(&processed)
+	if err != nil {
+		t.Fatalf("check recording status: %v", err)
+	}
+
+	if !processed {
+		t.Fatal("expected recording to be processed after webhook returned")
 	}
 }
